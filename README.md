@@ -1,5 +1,7 @@
 # London sauna tracker
 
+> **This is a fork** of [c-mccabe/kiuas-ledger](https://github.com/c-mccabe/kiuas-ledger), extended to track saunas around Kingston upon Thames. See [Kingston tracker](#kingston-tracker) at the end. The upstream repo has no LICENSE file, so its code and data remain the author's; this fork is for personal analysis, not redistribution.
+
 Snapshots how full upcoming sessions are at 29 London saunas, so we can learn when each one is busy or quiet. It grew out of [druid-sauna-tracker](https://github.com/c-mccabe/druid-sauna-tracker), which covers Druid Street only.
 
 None of these venues shows a "X of Y booked" number for its regular sessions. A few show "Waitlist" or "sold out", or a count only for events. Every one of them loads the real numbers from a public booking API, though, the same way Druid Street's Bookee widget does.
@@ -120,3 +122,63 @@ Notes:
 1. Load its booking page with devtools open (or a Playwright script that logs XHR responses) and find the request that returns the schedule.
 2. If the platform already has an adapter, find the ID: Bookee `url_prefix` and `region_id`, Periode booking-group IDs from the site's "Book" links, Mariana Tek `region` and `location` from the `classes` call, Arketa host ID from the `widget-api` URL, LegitFit profile ID or slug from `legitfit.com/p/timetable/<id>`, Momence board and service IDs. Add a line to `src/venues.mjs`.
 3. Otherwise, write `src/adapters/<platform>.mjs`.
+
+## Kingston tracker
+
+This fork keeps collecting the London venues above and adds saunas within about 10 km of Kingston upon Thames town centre (Kingston, Richmond, Twickenham, Teddington, Hampton Court, Thames Ditton, Esher, Walton, Surbiton, Wimbledon, Sunbury). It runs on GitHub Actions only and commits CSVs; the Cloudflare web app (`web/`) and cron Worker (`cron/`) are not used.
+
+### What changed from upstream (December 2026)
+
+- **Schedule:** `.github/workflows/scrape.yml` runs at :45 every second hour, 05:45 to 21:45 UTC (9 runs a day, the same cadence upstream archives to git), and every scheduled run commits its data. GitHub's cron is best-effort, so runs can be late or skipped; `minutes_to_start` records the real lead time.
+- **No ingest step:** the "Push to web backend" step (`src/push.mjs`) is removed, so runs don't need `PUSH_URL` / `PUSH_TOKEN` secrets.
+- **Momence pagination fix:** Momence's schedule API started rejecting `pageSize=500` in mid-November 2026 ("pageSize has to be <= 100"), which silently stopped Reset, Waking Dreams, Urban Heat and The Sanctuary &Soul from about 18 Nov. `src/adapters/momence-schedule.mjs` now pages through 100 at a time.
+- **Pulse Club** moved from LegitFit to Momence in late November 2026 (host 363096; Fulham location 327852, Putney 327853). Both sites now use `momence-schedule`. Momence returns `remainingSpots: null` for Pulse, so `booked` is `ticketsSold`. Capacity on Momence is 16 (Fulham) and 12 (Putney), versus 18 and 16 on LegitFit, so occupancy before and after the switch is not exactly comparable, and `session_id`s changed.
+- **New adapter `wix-bookings`** for Wix Bookings sites (see below).
+- `PW_CHANNEL=msedge` (or `chrome`) makes local runs use an installed browser when Playwright's bundled Chromium won't start (it doesn't on some Windows machines). Leave it unset on Actions.
+
+### Kingston-area venues tracked
+
+| Venue | Site | km from Kingston | Type | Platform | Quirks |
+|---|---|---|---|---|---|
+| Temz Floating Saunas | Teddington (The Lensbury) | ~2 | floating, 6 seats | wunderbook | Read from the page, not an API. Full sessions show no price. No Tuesday sessions seen. "Bring a Mate" sessions have capacity 3 (pairs). |
+| Temz Floating Saunas | Hampton Court (The Mitre) | ~3 | floating, 6 seats | wunderbook | As above. |
+| Saunature Spa | Hazelwood Centre, Sunbury-on-Thames TW16 6QU | ~8 | mobile wood-fired sauna at a fixed base, shared sessions Thu to Sun | wix-bookings (new) | Uses the site's anonymous visitor token and the same public calls as its booking calendar. Capacity 10. Private-hire services are excluded. Not yet confirmed that sold-out slots stay in the feed (requested with `includeNonBookable: true`); if a session vanishes before start, treat it like Sweheat (probably full). Added 3 Dec 2026, so it has no history before then. |
+| Pulse Club | Putney | ~8 | community | momence-schedule | See the Momence note above. |
+| Pulse Club | Fulham | ~10 | community | momence-schedule | See the Momence note above. |
+
+London venues nearest Kingston that the analysis also treats as comparables: Hotdrop (Battersea), The Cabin Sauna (Clapham), Lowlu (Wandsworth).
+
+### Kingston-area venues not tracked, and why
+
+| Venue | Why not |
+|---|---|
+| Outpost, Kingston riverside (`outpostsauna.co.uk`, community wood-fired, 60 min, up to 8) | The most relevant competitor, but its main site and its own booking app (`book.outpostsauna.co.uk`, a Lovable/Supabase app) were both down with hosting errors (HTTP 500/503) on 3 Dec 2026, so its booking calls couldn't be inspected. Retry: load the booking page with devtools open, find the Supabase REST/RPC call that lists slots, and write `src/adapters/outpost.mjs` only if it is a public call the page itself makes (anon key, no login). |
+| Yard Sauna, Ham House Stables, Richmond | Not running sessions; no return date. |
+| Plunge on the Thames, Kingston | Website failed to load; appears pre-launch (waiting list). Unverified. |
+| Kingston Leisure Centre | New health suite with sauna not due until spring 2027. |
+| St. M's Thera-Spa, Twickenham (Fresha) | Spa product (infrared, steam, jacuzzi), not a shared sauna session. |
+| bhuti, Richmond (Momence appointments) | Private infrared sauna by appointment. |
+| Putney Recovery Room (Mindbody) | Private sessions only: occupancy is just booked or not. |
+| Spa Experience Wimbledon (gappt) | Leisure-centre thermal spa ticket, not a sauna session. |
+| Blissful Float Spa, Kingston (Wix) | Private infrared, one or two people. |
+| Gyms (Third Space, David Lloyd, Nuffield, Virgin Active, The Lensbury) | Members only; no bookable sauna sessions. |
+
+Also note from London: **Innervisions Alchemy** has cancelled every upcoming session (looks closed or paused), so it returns 0 sessions.
+
+To add a venue, put a line in `src/venues.mjs` and its venue name in `NEARBY` at the top of `analysis/run.py`, then test it alone:
+
+```sh
+ONLY=<venue> DAYS_AHEAD=2 npm run scrape     # PowerShell: $env:ONLY='<venue>'; $env:DAYS_AHEAD='2'; npm run scrape
+git checkout -- data                          # don't commit local test rows
+```
+
+### Re-running the analysis
+
+From the repo root, after `git pull` to fetch the latest data:
+
+```sh
+pip install -r analysis/requirements.txt
+python analysis/run.py
+```
+
+It reads every `data/snapshots-*.csv` and writes `analysis/output/sauna_analysis_<date>.xlsx` (formula-driven summary tabs over a derived Sessions table) and `sauna_summary_<date>.md`. On Windows with Excel installed it recalculates the workbook through Excel so values show on open; elsewhere, or with `--no-recalc`, formulas calculate when the file is opened. `analysis/output/` is git-ignored. Method, exclusions and data-quality caveats are in the workbook's README and QA tabs.

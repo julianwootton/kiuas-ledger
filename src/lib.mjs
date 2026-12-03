@@ -56,7 +56,9 @@ export async function getJson(url, init = {}) {
 
 let browserPromise;
 export function getBrowser() {
-  browserPromise ??= chromium.launch({ headless: true });
+  // PW_CHANNEL=msedge (or chrome) uses an installed browser instead of Playwright's Chromium, for local runs
+  // where the bundled build won't start. Unset on GitHub Actions.
+  browserPromise ??= chromium.launch({ headless: true, ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}) });
   return browserPromise;
 }
 export async function closeBrowser() {

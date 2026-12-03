@@ -102,17 +102,19 @@ export const VENUES = [
     url: 'https://thecabinsauna.co.uk/#booking',
     config: { profileId: '68b04a47252948e23c0661b4' },
   },
+  // Pulse Club moved from LegitFit to Momence in late Nov 2026 (host 363096, one location id per site).
+  // Momence returns remainingSpots null for Pulse, so booked comes from ticketsSold.
   {
-    id: 'pulse-fulham', venue: 'Pulse Club', site: 'Fulham', platform: 'legitfit',
+    id: 'pulse-fulham', venue: 'Pulse Club', site: 'Fulham', platform: 'momence-schedule',
     address: '340 North End Rd, London SW6 1NB', lat: 51.48173, lng: -0.19987,
-    url: 'https://legitfit.com/p/timetable/pulseclubfulham',
-    config: { profileId: 'pulseclubfulham' },
+    url: 'https://www.pulseclubsauna.com/fulham',
+    config: { hostId: 363096, locationIds: [327852] },
   },
   {
-    id: 'pulse-putney', venue: 'Pulse Club', site: 'Putney', platform: 'legitfit',
+    id: 'pulse-putney', venue: 'Pulse Club', site: 'Putney', platform: 'momence-schedule',
     address: '228 Upper Richmond Rd, London SW15 6TG', lat: 51.46143, lng: -0.21898,
-    url: 'https://legitfit.com/p/timetable/pulseclubputney',
-    config: { profileId: 'pulseclubputney' },
+    url: 'https://www.pulseclubsauna.com/putney',
+    config: { hostId: 363096, locationIds: [327853] },
   },
   {
     id: 'arvo-walthamstow', venue: 'Arvo', site: 'Walthamstow', platform: 'bookasession',
@@ -170,6 +172,14 @@ export const VENUES = [
     address: 'Rocket Padel, 2 The Drive, Ilford IG1 3PS', lat: 51.57167, lng: 0.05652,
     url: 'https://lowlu.com/book',
     config: { clubId: 8 },
+  },
+  {
+    // Kingston tracker. Wood-fired mobile sauna parked at a fixed base, shared sessions Thu-Sun.
+    // Private hire services are excluded (capacity would just be booked or not).
+    id: 'saunature-sunbury', venue: 'Saunature Spa', site: 'Sunbury-on-Thames', platform: 'wix-bookings',
+    address: 'Hazelwood Centre, Hazelwood Drive, Sunbury-on-Thames TW16 6QU', lat: null, lng: null,
+    url: 'https://www.saunaturespa.co.uk/sauna-sessions',
+    config: { site: 'https://www.saunaturespa.co.uk', exclude: 'private' },
   },
   {
     // Coordinates for the Temz sites are from Wunderbook's own tenant records.

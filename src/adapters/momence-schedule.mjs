@@ -14,10 +14,17 @@ const TYPES = ['course-class', 'fitness', 'retreat', 'special-event', 'special-e
 
 export async function scrape({ hostId, include, locationIds = [], strip }, { dates }) {
   const dayAfter = new Date(new Date(`${dates.at(-1)}T12:00:00Z`).getTime() + 86400e3).toISOString().slice(0, 10);
-  const q = new URLSearchParams({ fromDate: londonMidnightIso(dates[0]), toDate: londonMidnightIso(dayAfter), pageSize: '500', page: '0' });
-  for (const t of TYPES) q.append('sessionTypes[]', t);
-  for (const id of locationIds) q.append('locationIds[]', String(id));
-  const { payload } = await getJson(`https://readonly-api.momence.com/host-plugins/host/${hostId}/host-schedule/sessions?${q}`);
+  // Momence caps pageSize at 100 (since mid-Nov 2026 a larger value returns HTTP 400), so page through.
+  const payload = [];
+  for (let page = 0; page < 50; page++) {
+    const q = new URLSearchParams({ fromDate: londonMidnightIso(dates[0]), toDate: londonMidnightIso(dayAfter), pageSize: '100', page: String(page) });
+    for (const t of TYPES) q.append('sessionTypes[]', t);
+    for (const id of locationIds) q.append('locationIds[]', String(id));
+    const res = await getJson(`https://readonly-api.momence.com/host-plugins/host/${hostId}/host-schedule/sessions?${q}`);
+    payload.push(...res.payload);
+    const total = res.pagination?.totalCount ?? 0;
+    if (!res.payload.length || payload.length >= total) break;
+  }
   const keep = include ? new RegExp(include, 'i') : null;
   const drop = strip ? new RegExp(strip, 'i') : null;
   return payload

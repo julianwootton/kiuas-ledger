@@ -1,15 +1,13 @@
 name: Scrape sessions
 
 on:
-  # Every 15 minutes, 05:00–22:45 UTC: covers every session start in both BST
-  # and GMT. Ingest only writes rows that changed, which keeps D1 under its
-  # free 100k writes a day. Public repo, so Actions minutes are free.
-  # The cron Worker (cron/) dispatches the real runs and sends archive=true on
-  # the :45 run of every second hour, so data is committed to git ~9 times a
-  # day. This schedule is only a backup for ingest and never commits: when it
-  # also committed, it raced the Worker's archive run and the rebase conflicted.
+  # Kingston tracker fork: no web app and no Cloudflare cron Worker, so GitHub's
+  # own schedule does the archive runs and commits them. :45 of every second hour,
+  # 05:45-21:45 UTC (9 runs a day), the same cadence as the upstream archive, so the
+  # data stays comparable. GitHub's cron is best-effort and can run late or skip slots.
+  # Public repo, so Actions minutes are free.
   schedule:
-    - cron: '0,15,30,45 5-22 * * *'
+    - cron: '45 5-21/2 * * *'
   workflow_dispatch:
     inputs:
       only:
@@ -21,7 +19,7 @@ on:
         required: false
         default: '7'
       archive:
-        description: 'Commit data to git (the cron Worker sends false except in the archive slot)'
+        description: 'Commit data to git (set false for a test run)'
         required: false
         default: 'true'
 
@@ -71,15 +69,11 @@ jobs:
           DAYS_AHEAD: ${{ inputs.days_ahead || '7' }}
         run: npm run scrape
 
-      - name: Push to web backend
-        if: always() && hashFiles('out/run.json') != ''
-        env:
-          PUSH_URL: ${{ secrets.PUSH_URL }}
-          PUSH_TOKEN: ${{ secrets.PUSH_TOKEN }}
-        run: node src/push.mjs
+      # The upstream "Push to web backend" step (src/push.mjs -> Cloudflare D1) is
+      # removed in this fork: there is no web app and no PUSH_URL/PUSH_TOKEN secret.
 
       - name: Commit data
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.archive != 'false'
+        if: always() && (github.event_name == 'schedule' || inputs.archive != 'false')
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

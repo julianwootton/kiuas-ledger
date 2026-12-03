@@ -3,3 +3,5 @@ node_modules/
 out/
 .wrangler/
 .env.local
+analysis/output/
+__pycache__/
