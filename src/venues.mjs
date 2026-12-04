@@ -174,6 +174,15 @@ export const VENUES = [
     config: { clubId: 8 },
   },
   {
+    // Kingston tracker. Wood-fired social sauna on the river in Kingston (8 seats). Own booking app;
+    // only shared sessions are kept (private hire excluded by the adapter's booking_type filter).
+    // No street address on its site; coordinates are from the site's own JSON-LD.
+    id: 'outpost-kingston', venue: 'Outpost', site: 'Kingston Riverside', platform: 'outpost',
+    address: 'Kingston upon Thames riverside (no street address published)', lat: 51.4103, lng: -0.3065,
+    url: 'https://book.outpostsauna.co.uk/',
+    config: { page: 'https://book.outpostsauna.co.uk/', locationSlug: 'kingston-riverside' },
+  },
+  {
     // Kingston tracker. Wood-fired mobile sauna parked at a fixed base, shared sessions Thu-Sun.
     // Private hire services are excluded (capacity would just be booked or not).
     id: 'saunature-sunbury', venue: 'Saunature Spa', site: 'Sunbury-on-Thames', platform: 'wix-bookings',

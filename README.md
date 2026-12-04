@@ -142,6 +142,7 @@ This fork keeps collecting the London venues above and adds saunas within about 
 |---|---|---|---|---|---|
 | Temz Floating Saunas | Teddington (The Lensbury) | ~2 | floating, 6 seats | wunderbook | Read from the page, not an API. Full sessions show no price. No Tuesday sessions seen. "Bring a Mate" sessions have capacity 3 (pairs). |
 | Temz Floating Saunas | Hampton Court (The Mitre) | ~3 | floating, 6 seats | wunderbook | As above. |
+| Outpost | Kingston Riverside (no street address published) | ~0.5 | community, wood-fired, 60 min, 8 seats | outpost (new) | Own Lovable/Supabase booking app. The adapter reads the API URL and Supabase *publishable* key from the public booking page's script each run and calls the same `get_session_options` RPC the page calls; no login. Only `booking_type: shared` sessions are kept (private hire excluded). Full sessions are returned (status "full"). Prices: £25 weekday, £27 peak, £14 "Morning Express". The site was down with hosting errors on 3 Dec 2026; tracked from 4 Dec. In Dec 2026 it ran a 20% off "welcome" offer, so it looks newly opened. |
 | Saunature Spa | Hazelwood Centre, Sunbury-on-Thames TW16 6QU | ~8 | mobile wood-fired sauna at a fixed base, shared sessions Thu to Sun | wix-bookings (new) | Uses the site's anonymous visitor token and the same public calls as its booking calendar. Capacity 10. Private-hire services are excluded. Not yet confirmed that sold-out slots stay in the feed (requested with `includeNonBookable: true`); if a session vanishes before start, treat it like Sweheat (probably full). Added 3 Dec 2026, so it has no history before then. |
 | Pulse Club | Putney | ~8 | community | momence-schedule | See the Momence note above. |
 | Pulse Club | Fulham | ~10 | community | momence-schedule | See the Momence note above. |
@@ -152,7 +153,6 @@ London venues nearest Kingston that the analysis also treats as comparables: Hot
 
 | Venue | Why not |
 |---|---|
-| Outpost, Kingston riverside (`outpostsauna.co.uk`, community wood-fired, 60 min, up to 8) | The most relevant competitor, but its main site and its own booking app (`book.outpostsauna.co.uk`, a Lovable/Supabase app) were both down with hosting errors (HTTP 500/503) on 3 Dec 2026, so its booking calls couldn't be inspected. Retry: load the booking page with devtools open, find the Supabase REST/RPC call that lists slots, and write `src/adapters/outpost.mjs` only if it is a public call the page itself makes (anon key, no login). |
 | Yard Sauna, Ham House Stables, Richmond | Not running sessions; no return date. |
 | Plunge on the Thames, Kingston | Website failed to load; appears pre-launch (waiting list). Unverified. |
 | Kingston Leisure Centre | New health suite with sauna not due until spring 2027. |
