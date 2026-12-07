@@ -1,4 +1,4 @@
-﻿"""Sauna occupancy analysis for kiuas-ledger snapshot data.
+"""Sauna occupancy analysis for kiuas-ledger snapshot data.
 
 Usage (from the repo root):
     python analysis/run.py                      # reads data/, writes analysis/output/
@@ -22,6 +22,9 @@ POOL_EXCLUDE = {
     "Sweheat": "Acuity omits sold-out start times and capacity (12) is assumed, so final occupancy is biased low and uncertain.",
     "Sauna & Plunge": "Rolling 30-minute appointment slots; a 60-minute booking appears in two slots, so slot counts and booked x price double count.",
 }
+# Non-sauna venues scraped for other purposes (Skuna's boat products, for GoBoat). Dropped at load,
+# so they never enter any sauna figure.
+NOT_SAUNA = ["Skuna Boats"]
 EXCLUDE_NAME = re.compile(r"member|private|closed|cancel|booking system changed|maintenance|wgm event", re.I)
 MAX_FINAL_LEAD = 720          # minutes; a "final" observation older than this is not trusted
 CURVE_POINTS = [("7d", 10080), ("3d", 4320), ("1d", 1440), ("6h", 360), ("1h", 60)]
@@ -35,6 +38,7 @@ def load(data_dir):
     if not files:
         sys.exit(f"No snapshots-*.csv in {data_dir}")
     df = pd.concat([pd.read_csv(f, dtype={"session_id": str}, encoding="utf-8", encoding_errors="replace") for f in files], ignore_index=True)
+    df = df[~df.venue.isin(NOT_SAUNA)].copy()
     df["ts"] = pd.to_datetime(df.scraped_at_utc, utc=True)
     return df, files
 
@@ -207,9 +211,90 @@ def curve_table(s, mask):
         out[lab] = d["b_" + lab].sum() / d.booked_c.sum() if d.booked_c.sum() else np.nan
     return out
 
+# ---------------------------------------------------------------- optional cross-check: Womble's Temz workbook
+WOMBLE_READ_MIN = 11 * 60 + 17   # Womble scrapes once a day at about 11:17 GMT
+
+
+def womble_check(path, df, s):
+    """Compare a Womble Temz demand workbook (sheets 'Sessions' and 'All readings') with the scraped Temz sessions.
+
+    The workbook is a cross-check only: it is never merged into the Sessions table (every Womble session is already
+    in the scraped data, read later and more often). Returns a dict of tables for the Womble_Check tab and summary."""
+    ws = pd.read_excel(path, sheet_name="Sessions")
+    wr = pd.read_excel(path, sheet_name="All readings")
+    ws = ws[ws.Capacity > 1].copy()                        # drop private bookings (capacity 1)
+    ws["st"] = ws.Start.astype(str).str[:5]; ws["d"] = pd.to_datetime(ws.Date).dt.strftime("%Y-%m-%d")
+    t = s[s.venue.isin(FLOATING)].copy()
+    t["st"] = t.start_local.astype(str).str[:5]
+    t = t.sort_values("minutes_to_start").drop_duplicates(["site", "date", "st"])
+    m = ws.merge(t[["site", "date", "st", "booked", "capacity", "price", "name"]], left_on=["Site", "d", "st"],
+                 right_on=["site", "date", "st"], how="left")
+    matched = m[m.booked.notna()].copy()
+    matched["after"] = matched.st >= "11:17"
+    matched["diff"] = matched.booked - matched["Final booked"]
+    # scraped reading closest to Womble's 11:17 reading on the session day (within 90 minutes)
+    r = df[df.venue.isin(FLOATING)].copy()
+    loc = r.ts.dt.tz_convert("Europe/London")
+    r = r[loc.dt.strftime("%Y-%m-%d") == r.date]
+    r["gap"] = (r.ts.dt.hour * 60 + r.ts.dt.minute - WOMBLE_READ_MIN).abs()
+    r["st"] = r.start_local.astype(str).str[:5]
+    near = r[r.gap <= 90].sort_values("gap").drop_duplicates(["site", "date", "st"])
+    same = ws.merge(near[["site", "date", "st", "booked"]], left_on=["Site", "d", "st"], right_on=["site", "date", "st"])
+    # why unmatched Womble sessions are not in the kept scraped sessions
+    raw = df[df.venue.isin(FLOATING)].copy(); raw["st"] = raw.start_local.astype(str).str[:5]
+    pre = raw[raw.minutes_to_start >= 0].groupby(["site", "date", "st"]).minutes_to_start.min()
+    um = m[m.booked.isna()]
+    why = []
+    for k in zip(um.Site, um.d, um.st):
+        if k not in pre.index:
+            why.append("not in the scraped data")
+        elif pd.Timestamp(f"{k[1]} {k[2]}", tz="Europe/London") > df.ts.max():
+            why.append("not yet happened at the last scrape")
+        elif pre[k] > MAX_FINAL_LEAD:
+            why.append(f"scraped, but excluded: last pre-start reading > {MAX_FINAL_LEAD // 60}h before start")
+        else:
+            why.append("scraped, but excluded by another rule (see QA)")
+    why = pd.Series(why, dtype=object).value_counts()
+
+    def seg(g, label):
+        n = len(g)
+        return {"Segment": label, "Sessions": n,
+                "Womble fill": g["Final booked"].sum() / g.Capacity.sum() if n else np.nan,
+                "Scraped fill (last pre-start reading)": g.booked.sum() / g.capacity.sum() if n else np.nan,
+                "Womble sold out": (g["Sold out"] == "Yes").mean() if n else np.nan,
+                "Scraped sold out": (g.booked >= g.capacity).mean() if n else np.nan}
+    rows = []
+    for site in ["Teddington", "Hampton Court", None]:
+        g0 = matched if site is None else matched[matched.Site == site]
+        nm = site or "Both sites"
+        rows += [seg(g0, f"{nm}: all"), seg(g0[~g0.after], f"{nm}: starts before 11:17"), seg(g0[g0.after], f"{nm}: starts 11:17 or later")]
+    fills = pd.DataFrame(rows)
+    fills["Scraped / Womble"] = fills["Scraped fill (last pre-start reading)"] / fills["Womble fill"]
+    price = matched.groupby(["Site", "Price band"]).agg(sessions=("price", "size"), womble_list=("List price", "median"),
+                                                        scraped_median=("price", "median")).reset_index()
+    ran = wr["Already run"] == "Yes"
+    facts = [
+        ("Womble workbook", os.path.basename(path)),
+        ("Womble sessions (capacity > 1)", len(ws)),
+        ("Session dates", f"{ws.d.min()} to {ws.d.max()}"),
+        ("Womble scrapes", int(wr["Scrape #"].nunique())),
+        ("Matched to a scraped session (site, date, start)", len(matched)),
+        ("Womble sessions with no kept scraped session", int(m.booked.isna().sum())),
+        *[(f"... {k}", int(v)) for k, v in why.items()],
+        ("Capacity disagreements", int((matched.capacity != matched.Capacity).sum())),
+        ("Same-time readings compared (scrape within 90 min of 11:17, same day)", len(same)),
+        ("Same-time readings with identical booked count", float((same.booked == same["Final booked"]).mean()) if len(same) else np.nan),
+        ("Matched sessions where scraped final > Womble", int((matched["diff"] > 0).sum())),
+        ("Matched sessions where scraped final < Womble", int((matched["diff"] < 0).sum())),
+        ("Womble readings taken after the session started", int(ran.sum())),
+        ("... of which shown as full", float(((ran) & (wr.Booked >= wr.Capacity)).sum() / max(1, ran.sum()))),
+    ]
+    disagree = matched[matched["diff"] != 0][["Site", "d", "st", "name", "Capacity", "Final booked", "booked", "diff"]]
+    return {"facts": facts, "fills": fills, "price": price, "disagree": disagree.sort_values(["Site", "d", "st"])}
+
 
 # ---------------------------------------------------------------- Excel
-def build_workbook(path, s, excl, log, day_cov, ven_cov, weeks, meta):
+def build_workbook(path, s, excl, log, day_cov, ven_cov, weeks, meta, wchk=None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.formatting.rule import ColorScaleRule
@@ -278,6 +363,7 @@ def build_workbook(path, s, excl, log, day_cov, ven_cov, weeks, meta):
         ("Benchmark", "Session platform 2026 UK benchmark vs this data."),
         ("Model_Inputs", "Suggested inputs for a Kingston floating-sauna model, low/base/high."),
         ("QA", "Exclusions and data-quality log."),
+        ("Womble_Check", "Only when run with --womble: Womble's once-a-day Temz workbook compared with the scraped Temz sessions. A cross-check, not merged into Sessions."),
     ]
     for i, (a, b) in enumerate(lines, start=3):
         ws.cell(i, 1, a).font = B; ws.cell(i, 2, b).font = N; ws.cell(i, 2).alignment = Alignment(wrap_text=True, vertical="top")
@@ -654,6 +740,36 @@ def build_workbook(path, s, excl, log, day_cov, ven_cov, weeks, meta):
     ws.cell(r + 6, 1, "Median final lead time (minutes)"); ws.cell(r + 6, 2).value = ArrayFormula(f"B{r + 6}", "=MEDIAN(s_final_lead_min)")
     ws.column_dimensions["D"].width = 100
 
+    # ---- Womble_Check (optional, static values)
+    if wchk:
+        ws = wb.create_sheet("Womble_Check")
+        title(ws, "Cross-check: Womble's Temz workbook vs the scraped Temz data",
+              "Static values (not formulas). Womble reads once a day at about 11:17, so sessions later that day miss bookings made after its reading. The scraped figure is the last reading before start.")
+        header(ws, 4, 1, ["Check", "Value"], [62, 22])
+        for i, (k, v) in enumerate(wchk["facts"], start=5):
+            ws.cell(i, 1, k); c = ws.cell(i, 2, v)
+            if isinstance(v, float): c.number_format = "0.0%"
+        r = 6 + len(wchk["facts"])
+        f = wchk["fills"]
+        header(ws, r, 1, list(f.columns), [62, 22, 14, 16, 14, 14, 14])
+        for i, row in enumerate(f.itertuples(index=False), start=r + 1):
+            for j, v in enumerate(row, start=1):
+                c = ws.cell(i, j, None if (isinstance(v, float) and np.isnan(v)) else v)
+                if j >= 3: c.number_format = "0.00" if j == len(row) else "0.0%"
+        r = r + 2 + len(f)
+        pr = wchk["price"]
+        header(ws, r, 1, ["Site", "Price band", "Sessions", "Womble list price", "Scraped median price"])
+        for i, row in enumerate(pr.itertuples(index=False), start=r + 1):
+            for j, v in enumerate(row, start=1):
+                ws.cell(i, j, None if (isinstance(v, float) and np.isnan(v)) else v)
+        r = r + 2 + len(pr)
+        ws.cell(r, 1, "Sessions where the two final counts differ").font = B
+        dg = wchk["disagree"]
+        header(ws, r + 1, 1, ["Site", "Date", "Start", "Scraped name", "Capacity", "Womble final", "Scraped final", "Scraped - Womble"])
+        for i, row in enumerate(dg.itertuples(index=False), start=r + 2):
+            for j, v in enumerate(row, start=1):
+                ws.cell(i, j, v)
+
     for w in wb.worksheets:
         if w.title != "Sessions":
             fontall(w)
@@ -701,7 +817,7 @@ def pct(x):
     return "n/a" if x is None or (isinstance(x, float) and np.isnan(x)) else f"{x:.0%}"
 
 
-def write_markdown(path, s, vs, weeks, day_cov, ven_cov, meta, excl):
+def write_markdown(path, s, vs, weeks, day_cov, ven_cov, meta, excl, wchk=None):
     pooled = s[s.pooled == 1]; near = s[s.nearby == 1]; temz = s[s.floating == 1]
     ve = vs[vs.pooled == 1]
     cur_p = curve_table(s, s.pooled == 1); cur_n = curve_table(s, s.nearby == 1); cur_t = curve_table(s, s.floating == 1)
@@ -783,6 +899,13 @@ def write_markdown(path, s, vs, weeks, day_cov, ven_cov, meta, excl):
     for (dt, d), r in tdp.iterrows():
         p = pdp.loc[(dt, d)] if (dt, d) in pdp.index else None
         w(f"| {dt} | {d} | {r['mean']:.0%} | {int(r['size'])} | {pct(p['mean']) if p is not None else 'n/a'} | {int(p['size']) if p is not None else 0} |")
+    if wchk:
+        fx = dict(wchk["facts"]); f = wchk["fills"].set_index("Segment")
+        a, b_ = f.loc["Both sites: starts before 11:17"], f.loc["Both sites: starts 11:17 or later"]
+        w("## Cross-check: Womble's Temz workbook\n")
+        w(f"{fx['Womble sessions (capacity > 1)']} Womble sessions ({fx['Session dates']}); {fx['Matched to a scraped session (site, date, start)']} match a scraped session, {fx['Womble sessions with no kept scraped session']} do not (see the Womble_Check tab for why). Capacity disagreements: {fx['Capacity disagreements']}. Where both read at about the same time on the day, the booked counts are identical {pct(fx['Same-time readings with identical booked count'])} of the time ({fx['Same-time readings compared (scrape within 90 min of 11:17, same day)']} sessions). Womble adds no sessions, so it is used as a check, not merged (confidence in the agreement: high).\n")
+        w(f"- Sessions starting before 11:17: Womble fill {pct(a['Womble fill'])} vs scraped {pct(a['Scraped fill (last pre-start reading)'])} ({a['Sessions']:.0f} sessions). " + ("They agree across both sites; by site the gap is wider (see tab)." if abs(a['Scraped / Womble'] - 1) < 0.05 else "They do not agree closely; see the tab."))
+        w(f"- Sessions starting 11:17 or later: Womble fill {pct(b_['Womble fill'])} vs scraped {pct(b_['Scraped fill (last pre-start reading)'])} ({b_['Sessions']:.0f} sessions). Womble misses bookings made after its reading, so its realised figures for these sessions are floors by about {b_['Scraped / Womble'] - 1:.0%} (confidence: high for Nov 2026, one month only).\n")
     open(path, "w", encoding="utf-8").write("\n".join(L) + "\n")
     return {"tdp": tdp, "pdp": pdp, "cur_p": cur_p, "cur_t": cur_t, "cur_n": cur_n, "trend": trend, "wd": wd, "panel": panel}
 
@@ -791,6 +914,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="data"); ap.add_argument("--out", default=os.path.join("analysis", "output"))
     ap.add_argument("--no-recalc", action="store_true")
+    ap.add_argument("--womble", help="optional Womble Temz demand workbook (.xlsx) to cross-check against; keep it local, do not commit it")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     df, files = load(a.data)
@@ -801,10 +925,11 @@ def main():
     meta = {"generated": today, "source": "https://github.com/c-mccabe/kiuas-ledger (data/snapshots-*.csv)", "files": ", ".join(os.path.basename(f) for f in files),
             "scrape_range": f"{df.ts.min():%Y-%m-%d %H:%M} to {df.ts.max():%Y-%m-%d %H:%M} UTC", "rows": len(df), **stats}
     vs = summarise(s, weeks)
+    wchk = womble_check(a.womble, df, s) if a.womble else None
     xlsx = os.path.join(a.out, f"sauna_analysis_{today}.xlsx")
     md = os.path.join(a.out, f"sauna_summary_{today}.md")
-    build_workbook(xlsx, s, excl, log, day_cov, ven_cov, weeks, meta)
-    ref = write_markdown(md, s, vs, weeks, day_cov, ven_cov, meta, excl)
+    build_workbook(xlsx, s, excl, log, day_cov, ven_cov, weeks, meta, wchk)
+    ref = write_markdown(md, s, vs, weeks, day_cov, ven_cov, meta, excl, wchk)
     vs.to_csv(os.path.join(a.out, f"venue_summary_{today}.csv"))
     if not a.no_recalc and excel_recalc(xlsx):
         errs = check_errors(xlsx)

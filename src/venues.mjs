@@ -203,4 +203,24 @@ export const VENUES = [
     url: 'https://www.temzfloatingsaunas.com/book-now-/hampton-court/',
     config: { tenant: 'TEMZ_Floating_Saunas_HC', location: 'Hampton Ct Rd, East Molesey, UK' },
   },
+
+  // Skuna Boats, Canary Wharf: boat products tracked for GoBoat, not saunas (except the
+  // sauna boat). One entry per product so each gets its own row in the analysis. Item IDs
+  // are Checkfront's (https://skunaboats.checkfront.co.uk/api/3.0/item lists them).
+  // Left out: the "[private, last minute]" items, which sell the same boats at a discount
+  // and never show their own bookings, a second BBQ item (106) and a second Igloo item (68)
+  // that mirror 161 and 229, gift vouchers, and Moo Canoes (Skuna's canoe/kayak brand on
+  // the same account). Private-boat rows count boats; shared rows count seats.
+  ...[
+    ['skuna-hot-tub', 'Hot Tub Boat', 48, 120, 'Hot Tub Boat [private]'],
+    ['skuna-hot-tub-tour', 'Hot Tub Boat Tour', 23, 75, 'Hot Tub Boat Guided Tour [shared]'],
+    ['skuna-igloo', 'Igloo Boat', 229, 90, 'Igloo Boat [private]'],
+    ['skuna-bbq', 'BBQ Boat', 161, 120, 'BBQ Boat [private]'],
+    ['skuna-sauna', 'Sauna Boat', 72, 60, 'Sauna Boat [shared]'],
+  ].map(([id, label, itemId, durationMin, product]) => ({
+    id, venue: 'Skuna Boats', site: `Canary Wharf (${label})`, platform: 'checkfront',
+    address: 'Canary Wharf, London E14', lat: null, lng: null,
+    url: 'https://bookings.skunaboats.com/',
+    config: { host: 'skunaboats.checkfront.co.uk', itemId, durationMin, product },
+  })),
 ];

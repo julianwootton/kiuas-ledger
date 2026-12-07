@@ -147,6 +147,17 @@ This fork keeps collecting the London venues above and adds saunas within about 
 | Pulse Club | Putney | ~8 | community | momence-schedule | See the Momence note above. |
 | Pulse Club | Fulham | ~10 | community | momence-schedule | See the Momence note above. |
 
+### Skuna Boats (Canary Wharf), tracked for GoBoat
+
+Not a sauna venue: these are Skuna's boat products, scraped alongside the saunas so their demand is on record. `analysis/run.py` drops them at load (`NOT_SAUNA`), so they never touch any sauna figure.
+
+- **Adapter `checkfront`:** Skuna's booking site (bookings.skunaboats.com) sits on top of Checkfront, and Checkfront's public API (`https://skunaboats.checkfront.co.uk/api/3.0/item/<id>?start_date=D&end_date=D`, no key) gives each timeslot's free units (A) and units in use (B). One request per product per day; a date range drops the per-slot counts.
+- **Products (one venue row each):** Hot Tub Boat (private, item 48), Hot Tub Boat Guided Tour (shared seats, item 23), Igloo Boat (private, item 229), BBQ Boat (private, item 161), Sauna Boat (shared seats, item 72). "Hot tug" here means the hot tub boat. BBQ is closed for winter and the sauna boat had no dates on sale in December 2026, so both return 0 sessions until they reopen.
+- **Units:** private-boat rows count boats (the Hot Tub Boat has 1 boat; the Igloo Boat has 2 to 3); shared rows count seats (tour 6, sauna 7).
+- **Caveat:** B is units *in use* at that time, not bookings starting then, so a 2-hour hire marks every departure it overlaps as booked. Read it as "could a customer still book this departure", not a booking count. Summing it over a day overcounts.
+- **Price:** per person. Private boats are priced per boat at the 4-guest minimum; the adapter divides by 4, which matches Skuna's "From £x p.p." labels (Hot Tub £45, Igloo £54, BBQ £47.50 at peak; weekday Hot Tub is £22.50).
+- **Not tracked:** the "[private, last minute]" discount items (same boats, never show their own bookings), duplicate BBQ (106) and Igloo (68) items that mirror the ones above, gift vouchers, and Moo Canoes (Skuna's canoe and kayak hire on the same account).
+
 London venues nearest Kingston that the analysis also treats as comparables: Hotdrop (Battersea), The Cabin Sauna (Clapham), Lowlu (Wandsworth).
 
 ### Kingston-area venues not tracked, and why
@@ -182,3 +193,5 @@ python analysis/run.py
 ```
 
 It reads every `data/snapshots-*.csv` and writes `analysis/output/sauna_analysis_<date>.xlsx` (formula-driven summary tabs over a derived Sessions table) and `sauna_summary_<date>.md`. On Windows with Excel installed it recalculates the workbook through Excel so values show on open; elsewhere, or with `--no-recalc`, formulas calculate when the file is opened. `analysis/output/` is git-ignored. Method, exclusions and data-quality caveats are in the workbook's README and QA tabs.
+
+Optional cross-check: `python analysis/run.py --womble <path to a Womble Temz demand .xlsx>` adds a `Womble_Check` tab comparing that once-a-day Temz workbook with the scraped Temz sessions. It is a check only, never merged into the Sessions table. Keep that workbook local; don't commit it to this public repo.
